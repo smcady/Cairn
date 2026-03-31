@@ -289,6 +289,134 @@ class TestResolveWithoutIndex:
 
 
 # ---------------------------------------------------------------------------
+# MemoryEngine.ingest_classified() — resolve+mutate without LLM call
+# ---------------------------------------------------------------------------
+
+class TestIngestClassified:
+    async def test_applies_proposition(self):
+        """ingest_classified applies pre-classified events without calling classify_exchange."""
+        engine = _engine()
+        events = [ClassifiedEvent(event_type=EventType.NEW_PROPOSITION, text="AI will transform work")]
+        result = await engine.ingest_classified(events, source="test")
+
+        assert len(result.applied_events) == 1
+        assert result.applied_events[0].event_type == EventType.NEW_PROPOSITION
+        assert len(result.dropped_events) == 0
+        assert engine.event_log.count() == 1
+
+    async def test_increments_turn_number(self):
+        engine = _engine()
+        assert engine.turn_number == 0
+        events = [ClassifiedEvent(event_type=EventType.NEW_PROPOSITION, text="idea")]
+        await engine.ingest_classified(events)
+        assert engine.turn_number == 1
+        await engine.ingest_classified(events)
+        assert engine.turn_number == 2
+
+    async def test_empty_events_returns_empty_result(self):
+        engine = _engine()
+        result = await engine.ingest_classified([])
+        assert len(result.applied_events) == 0
+        assert len(result.dropped_events) == 0
+        assert engine.event_log.count() == 0
+
+    async def test_applies_multiple_events(self):
+        engine = _engine()
+        events = [
+            ClassifiedEvent(event_type=EventType.NEW_PROPOSITION, text="idea A"),
+            ClassifiedEvent(event_type=EventType.NEW_PROPOSITION, text="idea B"),
+        ]
+        result = await engine.ingest_classified(events)
+        assert len(result.applied_events) == 2
+        assert engine.event_log.count() == 2
+
+    async def test_drops_event_requiring_resolution_without_index(self):
+        """SUPPORT events require vector resolution; dropped without a VectorIndex."""
+        engine = _engine(vector_index=None)
+        events = [ClassifiedEvent(event_type=EventType.SUPPORT, target_node_description="some node")]
+        result = await engine.ingest_classified(events)
+        assert len(result.applied_events) == 0
+        assert len(result.dropped_events) == 1
+        assert "could not be resolved" in result.dropped_events[0].reason
+
+    @patch("cairn.memory.engine.resolve_classified_event")
+    async def test_drops_event_when_resolution_fails(self, mock_resolve):
+        """Resolution failure is handled the same way as in ingest()."""
+        mock_resolve.return_value = (None, None)
+        mock_index = MagicMock()
+        mock_index.add = AsyncMock()
+        engine = _engine(vector_index=mock_index)
+
+        events = [ClassifiedEvent(event_type=EventType.SUPPORT, target_node_description="unknown")]
+        result = await engine.ingest_classified(events)
+
+        assert len(result.applied_events) == 0
+        assert len(result.dropped_events) == 1
+
+    async def test_does_not_call_classify_exchange(self):
+        """ingest_classified must never trigger an LLM classify call."""
+        engine = _engine()
+        events = [ClassifiedEvent(event_type=EventType.NEW_PROPOSITION, text="idea")]
+
+        with patch("cairn.memory.engine.classify_exchange") as mock_classify:
+            await engine.ingest_classified(events)
+            mock_classify.assert_not_called()
+
+    async def test_records_zero_llm_calls(self):
+        """No LLM call means llm_calls stays 0."""
+        engine = _engine()
+        events = [ClassifiedEvent(event_type=EventType.NEW_PROPOSITION, text="idea")]
+        await engine.ingest_classified(events)
+        assert engine.metrics.llm_calls == 0
+
+    async def test_records_latency(self):
+        """resolve_mutate and total latency fields are populated."""
+        engine = _engine()
+        events = [ClassifiedEvent(event_type=EventType.NEW_PROPOSITION, text="idea")]
+        await engine.ingest_classified(events)
+        assert engine.metrics.resolve_mutate_latency_ms >= 0.0
+        assert engine.metrics.total_ingest_latency_ms >= 0.0
+        assert engine.metrics.classify_latency_ms == 0.0  # not touched
+
+    async def test_indexes_new_nodes(self):
+        """Created nodes are indexed in the vector index."""
+        mock_index = MagicMock()
+        mock_index.add = AsyncMock()
+        engine = _engine(vector_index=mock_index)
+
+        events = [ClassifiedEvent(event_type=EventType.NEW_PROPOSITION, text="idea to index")]
+        await engine.ingest_classified(events)
+
+        mock_index.add.assert_called_once()
+        assert mock_index.add.call_args[0][1] == "idea to index"
+
+    async def test_same_events_same_graph_state_as_ingest(self):
+        """Given the same ClassifiedEvents, ingest_classified produces identical graph state as ingest().
+
+        This is the core correctness invariant: the pipeline after the classifier is shared.
+        """
+        proposition = ClassifiedEvent(
+            event_type=EventType.NEW_PROPOSITION,
+            text="shared idea",
+            source="test",
+        )
+
+        # Engine A: via ingest_classified (no LLM)
+        engine_a = _engine()
+        await engine_a.ingest_classified([proposition], source="test")
+
+        # Engine B: via ingest() with mocked classifier returning same events
+        engine_b = _engine()
+        with patch("cairn.memory.engine.classify_exchange", return_value=[proposition]):
+            await engine_b.ingest("shared idea", source="test")
+
+        assert engine_a.graph.node_count() == engine_b.graph.node_count()
+        nodes_a = {n.text for n in engine_a.graph.get_all_nodes()}
+        nodes_b = {n.text for n in engine_b.graph.get_all_nodes()}
+        assert nodes_a == nodes_b
+
+
+# ---------------------------------------------------------------------------
 # MemoryEngine.search_nodes()
 # ---------------------------------------------------------------------------
 

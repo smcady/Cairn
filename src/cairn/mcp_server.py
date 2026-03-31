@@ -20,7 +20,7 @@ load_dotenv(_env_local, override=True)
 from mcp.server.fastmcp import FastMCP
 
 from cairn.memory.engine import MemoryEngine
-from cairn.models.events import EventLog, EventType
+from cairn.models.events import ClassifiedEvent, EventLog, EventType
 from cairn.models.graph_types import NodeStatus
 from cairn.pipeline.mutator import apply_event
 from cairn.pipeline.renderer import ViewType, render_structured_summary
@@ -220,6 +220,44 @@ async def debug(content: str, source: str = "debug") -> str:
         "turn_number": engine.turn_number,
     }
     return json.dumps(output, indent=2)
+
+
+@mcp.tool(name="cairn_classify")
+async def classify(events: list[dict], source: str = "claude-code-session") -> str:
+    """Submit pre-classified cognitive events directly to the reasoning graph.
+
+    Call this after each conversation turn to record durable cognitive events.
+    The main Claude session classifies events itself — this tool runs only the
+    resolver (vector search) and mutator (graph update), with no separate LLM call.
+
+    Valid event_types: NEW_PROPOSITION, SUPPORT, CONTRADICTION, REFINEMENT,
+    NEW_QUESTION, QUESTION_RESOLVED, CONNECTION, TENSION_IDENTIFIED,
+    TERRITORY_IDENTIFIED, REFRAME, SYNTHESIS, ABANDONMENT.
+
+    Describe target nodes in plain text (not IDs). The resolver maps descriptions
+    to graph nodes via vector search. Pass an empty list if no durable events occurred.
+
+    events: list of classified event dicts matching the ClassifiedEvent schema
+    source: label for the source (default 'claude-code-session')
+    """
+    engine = _get_engine()
+    classified = []
+    validation_errors = []
+    for i, evt in enumerate(events):
+        try:
+            classified.append(ClassifiedEvent.model_validate(evt))
+        except Exception as e:
+            validation_errors.append(f"Event {i}: {e}")
+
+    result = await engine.ingest_classified(classified, source=source)
+    engine.save_graph_cache()
+
+    summary = {
+        "applied": len(result.applied_events),
+        "dropped": len(result.dropped_events),
+        "validation_errors": validation_errors,
+    }
+    return json.dumps(summary, indent=2)
 
 
 @mcp.tool(name="harness_search")

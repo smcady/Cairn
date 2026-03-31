@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from dataclasses import dataclass
 
@@ -96,35 +97,22 @@ class MemoryEngine:
         if events:
             self.turn_number = max(e.turn_number or 0 for e in events)
 
-    async def ingest(self, text: str, source: str = "external") -> IngestResult:
-        """Two-stage classify → resolve → mutate pipeline.
+    async def _resolve_and_mutate(
+        self,
+        classified_events: list,
+        source: str,
+        result: IngestResult,
+    ) -> None:
+        """Resolve node descriptions to IDs and apply mutations to the graph.
 
-        Stage 1: LLM identifies event types and describes node references in plain text.
-        Stage 2: Vector search resolves text descriptions to actual graph node IDs.
+        Shared by ingest() and ingest_classified(). Modifies result in-place.
         """
-        result = IngestResult()
-        self.turn_number += 1
-
-        # Stage 1: classify
-        classified_events = await classify_exchange(
-            client=self.client,
-            exchange_text=text,
-            graph=self.graph,
-            source=source,
-            model=self.classifier_model,
-            metrics=self.metrics,
-        )
-
-        # Stage 2: resolve + mutate
         for ce in classified_events:
-            # Resolve node descriptions to IDs (or fall back to unresolved payload for
-            # events that don't reference existing nodes)
             if self.vector_index is not None:
                 resolved, drop_info = await resolve_classified_event(
                     ce, self.graph, self.vector_index, self.resolution_threshold
                 )
             else:
-                # No vector index: only events with no required node refs can proceed
                 resolved = _resolve_without_index(ce)
                 drop_info = None
 
@@ -161,13 +149,61 @@ class MemoryEngine:
             mutation = apply_event(self.graph, event)
             result.applied_events.append(event)
 
-            # Index new and modified nodes
             if self.vector_index is not None:
                 for node_id in mutation.created_node_ids + mutation.modified_node_ids:
                     node = self.graph.get_node(node_id)
                     if node is not None:
                         await self.vector_index.add(node_id, node.text)
 
+    async def ingest(self, text: str, source: str = "external") -> IngestResult:
+        """Two-stage classify → resolve → mutate pipeline.
+
+        Stage 1: LLM identifies event types and describes node references in plain text.
+        Stage 2: Vector search resolves text descriptions to actual graph node IDs.
+        """
+        result = IngestResult()
+        self.turn_number += 1
+        t0 = time.monotonic()
+
+        # Stage 1: classify
+        t_classify = time.monotonic()
+        classified_events = await classify_exchange(
+            client=self.client,
+            exchange_text=text,
+            graph=self.graph,
+            source=source,
+            model=self.classifier_model,
+            metrics=self.metrics,
+        )
+        self.metrics.classify_latency_ms += (time.monotonic() - t_classify) * 1000
+
+        # Stage 2: resolve + mutate
+        t_rm = time.monotonic()
+        await self._resolve_and_mutate(classified_events, source, result)
+        self.metrics.resolve_mutate_latency_ms += (time.monotonic() - t_rm) * 1000
+
+        self.metrics.total_ingest_latency_ms += (time.monotonic() - t0) * 1000
+        return result
+
+    async def ingest_classified(
+        self,
+        classified_events: list,
+        source: str = "mcp",
+    ) -> IngestResult:
+        """Resolve + mutate only — skips the classifier LLM call.
+
+        Used when the calling agent has already classified the events (e.g. via the
+        Stop hook block-decision flow where the main Claude session does the classification).
+        """
+        result = IngestResult()
+        self.turn_number += 1
+        t0 = time.monotonic()
+
+        t_rm = time.monotonic()
+        await self._resolve_and_mutate(classified_events, source, result)
+        self.metrics.resolve_mutate_latency_ms += (time.monotonic() - t_rm) * 1000
+
+        self.metrics.total_ingest_latency_ms += (time.monotonic() - t0) * 1000
         return result
 
     async def search_nodes(

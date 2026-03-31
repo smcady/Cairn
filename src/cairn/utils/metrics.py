@@ -16,6 +16,9 @@ class SessionMetrics:
     llm_cache_read_tokens: int = 0
     llm_cache_write_tokens: int = 0
     embed_calls: int = 0  # mirrors VectorIndex._request_count
+    classify_latency_ms: float = 0.0
+    resolve_mutate_latency_ms: float = 0.0
+    total_ingest_latency_ms: float = 0.0
 
     def record_llm(self, usage: Any) -> None:
         """Accumulate token counts from an Anthropic response.usage object."""
@@ -29,7 +32,7 @@ class SessionMetrics:
     def llm_total_tokens(self) -> int:
         return self.llm_input_tokens + self.llm_output_tokens
 
-    def to_dict(self) -> dict[str, int]:
+    def to_dict(self) -> dict:
         return {
             "llm_calls": self.llm_calls,
             "llm_input_tokens": self.llm_input_tokens,
@@ -38,6 +41,9 @@ class SessionMetrics:
             "llm_cache_read_tokens": self.llm_cache_read_tokens,
             "llm_cache_write_tokens": self.llm_cache_write_tokens,
             "embed_calls": self.embed_calls,
+            "classify_latency_ms": self.classify_latency_ms,
+            "resolve_mutate_latency_ms": self.resolve_mutate_latency_ms,
+            "total_ingest_latency_ms": self.total_ingest_latency_ms,
         }
 
     def format_summary(self) -> str:
