@@ -82,7 +82,7 @@ FastMCP server exposing the reasoning graph as tools for Claude Code and other M
 
 ## Plugin packaging
 
-The repo is the plugin (`.claude-plugin/plugin.json`, `hooks/hooks.json`). `scripts/bootstrap.sh` creates a venv in `${CLAUDE_PLUGIN_DATA}/.venv` on SessionStart and on first MCP launch (`scripts/run-mcp.sh`), guarded by a lock directory. Hooks run through `scripts/run-hook.sh`, which exits quietly until the venv exists. The DB and `.env.local` default to `${CLAUDE_PROJECT_DIR}`. Dependency majors are pinned in `pyproject.toml` because the plugin installs fresh from PyPI.
+The repo is the plugin (`.claude-plugin/plugin.json`, `hooks/hooks.json`). `scripts/bootstrap.sh` creates a venv in `${CLAUDE_PLUGIN_DATA}/.venv` on SessionStart and on first MCP launch (`scripts/run-mcp.sh`), guarded by a lock directory. Hooks run through `scripts/run-hook.sh`, which exits quietly until the venv exists. The DB and `.env.local` default to `${CLAUDE_PROJECT_DIR}`. The plugin installs `cairn[voyage]` so a `VOYAGE_API_KEY` works without extra steps (a fallback to local embeddings would delete stored Voyage embeddings); the venv reinstalls when that install spec, `pyproject.toml`, or the plugin root changes. Every runtime dependency has an upper version bound because the plugin installs fresh from PyPI. `tests/test_plugin_packaging.py` enforces these rules plus matching versions and hook timeouts in seconds.
 
 ## LLM Models
 
