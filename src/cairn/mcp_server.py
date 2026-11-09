@@ -87,12 +87,12 @@ def status() -> str:
     if stats["total_events"] == 0:
         warnings.append(
             "⚠ No events ingested. The graph is empty.\n"
-            "  If you expected captured conversations, check that the Stop hook\n"
-            "  is configured in .claude/settings.json and that CAIRN_DB points\n"
+            "  If you expected captured conversations, check that the Cairn plugin\n"
+            "  (or the Stop hook from cairn init) is enabled and that CAIRN_DB points\n"
             "  to the correct database file."
         )
     if not os.environ.get("ANTHROPIC_API_KEY"):
-        warnings.append("⚠ ANTHROPIC_API_KEY is not set. The classifier will fail on ingest.")
+        warnings.append("ℹ ANTHROPIC_API_KEY is not set. Automatic capture still works; harness_ingest and harness_debug need it.")
     if not os.environ.get("VOYAGE_API_KEY"):
         warnings.append(
             "ℹ VOYAGE_API_KEY is not set. Using local embeddings (fastembed). "

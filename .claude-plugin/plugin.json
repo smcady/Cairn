@@ -1,6 +1,6 @@
 {
   "name": "cairn",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Reasoning memory for AI agents. Tracks what was decided, contradicted, and left open across sessions.",
   "author": { "name": "Shawn Cady" },
   "homepage": "https://github.com/smcady/Cairn",

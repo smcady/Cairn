@@ -9,26 +9,45 @@ Cairn maintains a persistent reasoning graph and uses a multi-stage pipeline to 
 ```
 Text input
     ↓
-[classifier.py]   LLM extracts typed cognitive events with plain-text node references
+[classify]        Typed cognitive events with plain-text node references
     ↓
 [resolver.py]     Vector search maps text descriptions → existing graph node IDs (or drops)
     ↓
-[mutator.py]      Deterministic graph mutations (create nodes, add edges, update confidence)
+[mutator.py]      Deterministic graph mutations (create nodes, add edges, update confidence/status)
     ↓
 [vector_index]    Embed new/updated nodes for future retrieval
 ```
 
-- **Classify** (`pipeline/classifier.py`): One LLM call (`claude-sonnet-4-5-20250929`) extracts typed cognitive events from text. Uses tool use for structured Pydantic output. Passes active nodes as `[{type, text}]` — no IDs. Returns `list[ClassifiedEvent]`.
-- **Resolve** (`pipeline/resolver.py`): Embeds each `*_node_description` field and searches the VectorIndex. Default threshold: 0.82 cosine similarity. Required refs that fail resolution → event dropped. Optional refs silently omitted.
-- **Mutate** (`pipeline/mutator.py`): Deterministic graph operations — each handler creates/modifies nodes. No LLM call. 12 event type handlers.
-- **Index** (`utils/vector_index.py`): Embeds new/updated nodes via pluggable `EmbeddingProvider`. Default: local fastembed (BAAI/bge-small-en-v1.5, 384-dim). With `VOYAGE_API_KEY`: Voyage AI voyage-3-lite (512-dim). Hash-based dedup skips re-embedding unchanged text.
-- **Render** (`pipeline/renderer.py`): Two modes — `render_structured_summary()` (deterministic, no LLM) and `render_narrative()` (LLM call for prose). Falls back to structured for graphs ≤ 3 nodes.
+Classification has two entry points that share resolve → mutate (`MemoryEngine._resolve_and_mutate`):
 
-**Key invariant**: the classifier never sees or outputs node IDs. The resolver owns node resolution.
+- **Same-agent (Claude Code)**: the Stop hook (`scripts/hook_ingest.py`, no Cairn imports) returns `{"decision": "block"}` asking the main Claude session to call the `cairn_classify` MCP tool once per turn. The tool takes a typed `list[ClassifiedEvent]`; its description (`prompts/agent_classify.txt`) carries the classification rules. No separate LLM call and no API key.
+- **Standalone classifier (SDK wrapper, `harness_ingest`)**: `pipeline/classifier.py` makes one tool-use call (`claude-sonnet-4-5-20250929`, prompt `prompts/classifier.txt`) with the exchange text and active nodes as `[{type, text}]`, no IDs.
+
+Stages:
+
+- **Validate**: events missing their required content (`REQUIRED_CONTENT_FIELDS` in `models/events.py`) are dropped before resolution.
+- **Resolve** (`pipeline/resolver.py`): embeds each `*_node_description` field and searches the VectorIndex. Default threshold: 0.82 cosine similarity. Required refs that fail resolution → event dropped. Optional refs silently omitted.
+- **Mutate** (`pipeline/mutator.py`): deterministic graph operations, one handler per event type (12). No LLM call.
+- **Index** (`utils/vector_index.py`): embeds new/updated nodes via pluggable `EmbeddingProvider`. Default: local fastembed (BAAI/bge-small-en-v1.5, 384-dim). With `VOYAGE_API_KEY`: Voyage AI voyage-3-lite (512-dim). Hash-based dedup skips re-embedding unchanged text.
+- **Render** (`pipeline/renderer.py`): `render_structured_summary()` (deterministic) and `render_narrative()` (LLM prose; falls back to structured for graphs ≤ 3 nodes).
+
+**Key invariant**: classification produces descriptions, not node IDs; the resolver owns node resolution.
+
+## Orientation semantics (`renderer.py`)
+
+Orient sorts the nodes a search returns into sections. Callers pass every hit, including inactive ones; the renderer decides.
+
+- **SETTLED**: active proposition or synthesis with no live objection that resolves a question, is a synthesis, or has confidence ≥ 0.7.
+- **CONTESTED**: has a live objection or sits in an active tension. An objection stops being live when the objection node is inactive, is itself contradicted, or the target was refined after it (`last_refined_at`).
+- **PROPOSED**: active and uncontested but without evidence of commitment.
+- **OPEN QUESTIONS / RECENTLY RESOLVED** (with the answer).
+- **REJECTED / SUPERSEDED**: with the replacing synthesis/frame or the abandonment reason (`status_reason`).
+
+The disagreement map uses the same live-objection rule.
 
 ## Data Model
 
-- **Events** (`models/events.py`): Append-only SQLite event log with WAL mode. All state changes are events with typed payloads validated by Pydantic. Graph is rebuilt from events on startup via `replay_events()`.
+- **Events** (`models/events.py`): Append-only SQLite event log with WAL mode. All state changes are events with typed payloads validated by Pydantic. Graph is rebuilt from events via `replay_events()`, or loaded from a JSON snapshot in the `graph_cache` table plus newer events (`MemoryEngine.from_cache`). The snapshot carries `IdeaGraph.SCHEMA_VERSION`; a mismatch forces a full rebuild.
 - **Graph** (`models/graph_types.py`): NetworkX MultiDiGraph wrapped in `IdeaGraph`. 9 node types (PROPOSITION, QUESTION, TENSION, TERRITORY, EVIDENCE, OBJECTION, SYNTHESIS, FRAME, ABSTRACTION), 10 edge types. Nodes carry confidence scores, status lifecycle, depth tracking, and version history.
 - **Embeddings** (`utils/vector_index.py`): `VectorIndex` backed by `node_embeddings` SQLite table (same file as EventLog). Pluggable provider via `EmbeddingProvider` protocol (`utils/embedding_providers.py`). Default: fastembed BAAI/bge-small-en-v1.5 (384-dim, local ONNX). Optional: Voyage AI voyage-3-lite (512-dim, requires `VOYAGE_API_KEY`). Provider auto-detected from env. Switching providers automatically invalidates stale embeddings. In-memory numpy cache for fast cosine similarity.
 
@@ -51,19 +70,26 @@ Engine instances are cached per db_path in `_engine_registry.py` (singleton patt
 
 ## MCP Server (`mcp_server.py`)
 
-FastMCP server exposing reasoning graph as tools for Claude Code and other MCP clients:
+FastMCP server exposing the reasoning graph as tools for Claude Code and other MCP clients:
+- `cairn_classify(events)` — record pre-classified events (resolve → mutate only)
 - `harness_status` — graph stats + current state summary
 - `harness_query(view)` — structured views: current_state, disagreement_map, coverage_report, decision_log
-- `harness_ingest(content, source)` — classify → resolve → mutate
+- `harness_ingest(content, source)` — classify (LLM) → resolve → mutate, for content from outside the conversation
 - `harness_search(query, k)` — semantic search over indexed nodes
 - `harness_orient(topic, k)` — orientation snapshot focused on a topic
+- `harness_trace(node_id)` — event history for one node with hash-chain check
 - `harness_debug(content, source)` — full ingest decision trail as JSON
+
+## Plugin packaging
+
+The repo is the plugin (`.claude-plugin/plugin.json`, `hooks/hooks.json`). `scripts/bootstrap.sh` creates a venv in `${CLAUDE_PLUGIN_DATA}/.venv` on SessionStart and on first MCP launch (`scripts/run-mcp.sh`), guarded by a lock directory. Hooks run through `scripts/run-hook.sh`, which exits quietly until the venv exists. The DB and `.env.local` default to `${CLAUDE_PROJECT_DIR}`. Dependency majors are pinned in `pyproject.toml` because the plugin installs fresh from PyPI.
 
 ## LLM Models
 
 | Stage | Model |
 |-------|-------|
-| Classifier | `claude-sonnet-4-5-20250929` |
+| Classifier (Claude Code) | the user's own Claude session, via `cairn_classify` |
+| Classifier (SDK, `harness_ingest`) | `claude-sonnet-4-5-20250929` |
 | Embeddings (default) | `BAAI/bge-small-en-v1.5` via fastembed (local) |
 | Embeddings (optional) | `voyage-3-lite` via Voyage AI (set `VOYAGE_API_KEY`) |
 | Renderer (narrative) | `claude-sonnet-4-5-20250929` |

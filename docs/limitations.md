@@ -32,7 +32,15 @@ Cairn is a working proof of concept. These are the boundaries of what it can and
 
 ## Capture
 
-**No auto-capture outside Claude Code.** The Stop hook and UserPromptSubmit hook are Claude Code features. Other MCP clients can query the graph but won't auto-capture conversations unless the model calls `harness_ingest` explicitly, which is advisory and not guaranteed.
+**One extra tool call per turn.** In Claude Code, the Stop hook blocks once per turn and asks Claude to call `cairn_classify`. This adds latency and a visible tool call after every response, including turns with nothing to record. Replacing it with background classification is planned.
+
+**Classification quality depends on the session model.** Same-agent classification uses whatever model the session runs, guided by the `cairn_classify` tool description rather than the tuned standalone classifier prompt and its eval coverage.
+
+**No auto-capture outside Claude Code.** The Stop and UserPromptSubmit hooks are Claude Code features. Other MCP clients can query the graph but won't auto-capture conversations unless the model calls `harness_ingest` explicitly, which is advisory and not guaranteed.
+
+## Embeddings
+
+**Switching embedding providers clears the index.** If `VOYAGE_API_KEY` stops being found (for example, `.env.local` isn't in the project root), Cairn falls back to local embeddings and deletes the stored Voyage embeddings. Nothing re-embeds them automatically, so search returns nothing until nodes are re-indexed.
 
 ## Retrieval
 

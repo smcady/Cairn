@@ -14,7 +14,38 @@ Cairn maintains a typed reasoning graph -- propositions, contradictions, refinem
 
 ---
 
-## Quick Start
+## Quick Start (Claude Code)
+
+In Claude Code:
+
+```
+/plugin marketplace add smcady/Cairn
+/plugin install cairn@cairn-marketplace
+```
+
+Restart the session. The first session installs Cairn's Python environment in the plugin data directory (about 30 seconds).
+
+**No API keys required.** Your Claude session classifies its own turns, and embeddings run locally (fastembed). For higher-quality embeddings, optionally add a [Voyage AI](https://www.voyageai.com/) key to `.env.local` in your project:
+```
+VOYAGE_API_KEY=pa-...    # optional: auto-detected, upgrades embedding quality
+```
+
+The graph is stored at `cairn.db` in your project root. Add `cairn.db*` to your project's `.gitignore`.
+
+Cairn has two integration surfaces: the Claude Code plugin above, and a Python library for your own Anthropic SDK applications ([below](#using-cairn-in-your-own-application)).
+
+---
+
+## Using cairn with Claude Code
+
+The plugin wires up three things:
+
+- **Orient hook** (`UserPromptSubmit`) -- before Claude sees your prompt, Cairn searches the graph and injects what's settled, contested, open, merely proposed, and rejected on that topic.
+- **Classify hook** (`Stop`) -- after each response, Claude records any durable reasoning from that turn (positions, decisions, objections, questions) by calling `cairn_classify`. You'll see one extra tool call per turn; turns with nothing durable record an empty list.
+- **MCP server** -- tools for querying the graph directly.
+
+<details>
+<summary>Setup without the plugin system</summary>
 
 ```bash
 git clone https://github.com/smcady/Cairn.git cairn && cd cairn
@@ -22,52 +53,20 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-Create `.env.local` with your API key:
-```
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
 Then, from any project you want to use Cairn in:
 ```bash
 cairn init
 ```
 
-That's it. Cairn uses local embeddings (fastembed) by default, so no additional API keys are needed. For higher-quality embeddings, optionally add a [Voyage AI](https://www.voyageai.com/) key:
-```
-VOYAGE_API_KEY=pa-...    # optional: auto-detected, upgrades embedding quality
-```
+This writes the Stop and Orient hooks to `.claude/settings.json`, the MCP server to `.mcp.json`, and initializes `./cairn.db`. Restart your Claude Code session afterward.
 
-Cairn has two integration surfaces. Choose the one that matches how you work.
-
----
-
-## Using cairn with Claude Code
-
-If you use Claude Code as your AI development tool, cairn integrates via hooks and an MCP server. No application code required.
-
-From your project directory:
-
-```bash
-cairn init
-```
-
-This configures everything in one step:
-- **`.claude/settings.json`** -- Stop hook (captures conversations) + Orient hook (injects prior reasoning before each response)
-- **`.mcp.json`** -- MCP server exposing graph query tools
-- **Database** -- initialized at `./cairn.db`
-
-All paths are resolved automatically. Restart your Claude Code session after running `cairn init`.
-
-<details>
-<summary>Manual setup (if you prefer not to use cairn init)</summary>
-
-See [.mcp.json.example](.mcp.json.example) for the MCP server template. Hooks go in `.claude/settings.json`:
+For fully manual setup, see [.mcp.json.example](.mcp.json.example) for the MCP server template. Hooks go in `.claude/settings.json`:
 
 ```json
 {
   "hooks": {
     "Stop": [{"matcher": "", "hooks": [{"type": "command",
-      "command": "CAIRN_DB=\"/path/to/db\" /path/to/cairn/.venv/bin/python /path/to/cairn/scripts/hook_ingest.py"}]}],
+      "command": "/path/to/cairn/.venv/bin/python /path/to/cairn/scripts/hook_ingest.py"}]}],
     "UserPromptSubmit": [{"matcher": "", "hooks": [{"type": "command",
       "command": "CAIRN_DB=\"/path/to/db\" /path/to/cairn/.venv/bin/python /path/to/cairn/scripts/hook_orient.py",
       "timeout": 10}]}]
@@ -89,6 +88,7 @@ Replace all `/path/to/` values with absolute paths.
 | `harness_search(query)` | Find specific nodes before re-opening a discussion |
 | `harness_status` | Quick graph overview at session start |
 | `harness_trace(node_id)` | "How did we arrive at this position?" |
+| `cairn_classify(events)` | Called automatically after each turn to record durable reasoning |
 
 ### What you'll see
 
@@ -128,6 +128,8 @@ After a few conversations, `harness_status` returns the current state of your re
 
 If you're building an agent or application with the Anthropic SDK, cairn integrates as a library. You control the capture and retrieval loop.
 
+The library path runs its own classifier call, so it needs `ANTHROPIC_API_KEY` in your environment or `.env.local`.
+
 **Capture** -- one import change. Every `messages.create()` and `messages.stream()` call auto-ingests into the graph as a background task.
 
 ```python
@@ -161,19 +163,21 @@ For a complete agent loop with automatic orientation before each turn, see [exam
 
 ## How It Works
 
-Every exchange runs through a classify, resolve, mutate pipeline:
+Every captured exchange runs through a classify, resolve, mutate pipeline:
 
 ```
 Content
-  |  [classifier]    LLM extracts typed cognitive events
-  |  [resolver]      Vector search maps descriptions to existing graph nodes
-  |  [mutator]       Deterministic graph mutations
+  |  [classify]      Typed cognitive events, with plain-text references to existing ideas
+  |  [resolve]       Vector search maps those references to graph nodes
+  |  [mutate]        Deterministic graph mutations
   |  [vector index]  Embed new/updated nodes
   v
 Event Log (immutable)  +  Reasoning Graph (derived)
 ```
 
-The event log is the truth -- append-only, ordered, every typed cognitive event. The reasoning graph is a view derived from it -- nodes are ideas, edges are typed relationships, every node carries a status computed from the full event chain. A contradiction lowers a proposal's confidence and marks it contested until the objection is answered (rebutted, or the proposal is refined); a synthesis can supersede the positions it combines. Orientation separates settled positions from ones merely proposed, and surfaces rejected ideas with what replaced them. The AI reads the graph, not the history.
+In Claude Code, the classify step is done by your own Claude session via `cairn_classify`, since it already has the conversation in context. In the SDK and `harness_ingest`, a separate Claude call does it.
+
+The event log is the truth -- append-only, ordered, every typed cognitive event. The reasoning graph is a view derived from it -- nodes are ideas, edges are typed relationships, every node carries a status computed from the full event chain. A contradiction lowers a proposal's confidence and marks it contested until the objection is answered (rebutted, or the proposal is refined); a synthesis can supersede the positions it combines. Orientation only calls a position settled when there is evidence of commitment (it answered a question, is a synthesis, or has strong support); everything else is shown as proposed, and rejected ideas appear with what replaced them. The AI reads the graph, not the history.
 
 ---
 
@@ -185,8 +189,8 @@ Each user builds their own graph; the database is gitignored. For details on sco
 
 ## Prerequisites
 
-- Python 3.12+
-- [ANTHROPIC_API_KEY](https://console.anthropic.com/) -- classifier LLM
+- Python 3.12+ (the plugin creates its own virtual environment)
+- [ANTHROPIC_API_KEY](https://console.anthropic.com/) -- only for the SDK library path and `harness_ingest`; not needed for the Claude Code plugin
 - [VOYAGE_API_KEY](https://www.voyageai.com/) -- optional. Use Anthropic's embedding partner for higher-quality vector embeddings (local fastembed used by default)
 
 ## Tests
@@ -203,6 +207,7 @@ Each user builds their own graph; the database is gitignored. For details on sco
 
 See [docs/limitations.md](docs/limitations.md) for a full list. Key points:
 
+- **One extra tool call per turn** -- the Stop hook asks Claude to classify each turn; replacing this with background classification is planned
 - **Single-user system** -- each person builds their own graph; shared team memory is out of scope for this implementation
 - **Classifier is domain-dependent** -- tested on business strategy conversations; may need tuning for other domains
 - **Confidence scoring** -- evidence-strength-weighted deltas are implemented, but no recency decay yet
