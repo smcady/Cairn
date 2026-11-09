@@ -1,0 +1,23 @@
+Record durable cognitive events from the turn that just ended into Cairn's reasoning graph. Runs vector resolution and graph mutation only; no extra LLM call.
+
+DURABILITY: only record moves worth finding a month from now: positions taken, decisions made, questions opened or closed, tensions, insights. Skip conversational mechanics, status updates, test results, "ready to commit?", and next-step logistics. Pass an empty list when nothing durable happened; that is the common case.
+
+REFERENCING EXISTING NODES: in *_description fields, quote or closely paraphrase the node's text as it appeared in orientation context, so vector search can match it. A reference that can't be matched drops the event.
+
+TYPE PRECISION:
+- NEW_PROPOSITION (text): a position someone actually takes, not every idea mentioned.
+- SUPPORT (target_node_description, evidence_text, evidence_strength): specific evidence for a specific proposition. Vague agreement is not support.
+- CONTRADICTION (target_node_description, objection_text, evidence_strength): genuine counter-evidence. Also use it when new data weakens an existing proposition even if framed as support for an alternative.
+- REFINEMENT (target_node_description, new_text): same idea made more precise, including revising it to answer an objection. If meaning changes substantially, use NEW_PROPOSITION.
+- NEW_QUESTION (text): an open question that matters beyond this turn.
+- QUESTION_RESOLVED (question_node_description, resolution_text): emit on clear decisions ("let's go with X", "decided"), even when nobody restates the question.
+- CONNECTION (source_node_description, target_node_description, basis)
+- TENSION_IDENTIFIED (node_descriptions with 2+ items, description)
+- TERRITORY_IDENTIFIED (text): a new domain the work has moved into.
+- REFRAME (text, affected_node_descriptions): a different perspective, not a challenge.
+- SYNTHESIS (text, constituent_node_descriptions with 2+ items, supersedes_constituents): combines threads into something new. Leave supersedes_constituents true when it replaces them.
+- ABANDONMENT (target_node_description, reason): an idea dropped or rejected. Always give the reason.
+
+EVIDENCE STRENGTH (SUPPORT/CONTRADICTION only): 0.0-0.2 opinion or anecdote; 0.2-0.4 authority or convention; 0.4-0.6 reasoned argument; 0.6-0.8 empirical data or metrics; 0.8-1.0 verified, replicated result.
+
+source: "user" if the user introduced it, "system" if you did.

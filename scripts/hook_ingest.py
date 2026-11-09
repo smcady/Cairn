@@ -18,12 +18,8 @@ from pathlib import Path
 
 
 BLOCK_REASON = (
-    "Classify cognitive events from this conversation turn. "
-    "Call cairn_classify with any durable events: NEW_PROPOSITION, SUPPORT, "
-    "CONTRADICTION, REFINEMENT, NEW_QUESTION, QUESTION_RESOLVED, CONNECTION, "
-    "TENSION_IDENTIFIED, TERRITORY_IDENTIFIED, REFRAME, SYNTHESIS, ABANDONMENT. "
-    "Describe target nodes in plain text (not IDs). "
-    "Pass an empty list if no durable cognitive events occurred this turn."
+    "Call cairn_classify once for the turn that just ended, following its tool description. "
+    "Pass an empty list if nothing durable happened. Do not reply to the user afterward."
 )
 
 

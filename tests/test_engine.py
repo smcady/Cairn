@@ -120,7 +120,7 @@ class TestIngestDropsEvents:
     @patch("cairn.memory.engine.resolve_classified_event")
     async def test_drops_event_when_resolution_fails(self, mock_resolve, mock_classify):
         mock_classify.return_value = [
-            _classified(EventType.SUPPORT, target_node_description="unresolvable")
+            _classified(EventType.SUPPORT, target_node_description="unresolvable", evidence_text="data")
         ]
         mock_resolve.return_value = (None, None)  # resolution failed
 
@@ -333,7 +333,7 @@ class TestIngestClassified:
     async def test_drops_event_requiring_resolution_without_index(self):
         """SUPPORT events require vector resolution; dropped without a VectorIndex."""
         engine = _engine(vector_index=None)
-        events = [ClassifiedEvent(event_type=EventType.SUPPORT, target_node_description="some node")]
+        events = [ClassifiedEvent(event_type=EventType.SUPPORT, target_node_description="some node", evidence_text="data")]
         result = await engine.ingest_classified(events)
         assert len(result.applied_events) == 0
         assert len(result.dropped_events) == 1
@@ -347,7 +347,7 @@ class TestIngestClassified:
         mock_index.add = AsyncMock()
         engine = _engine(vector_index=mock_index)
 
-        events = [ClassifiedEvent(event_type=EventType.SUPPORT, target_node_description="unknown")]
+        events = [ClassifiedEvent(event_type=EventType.SUPPORT, target_node_description="unknown", evidence_text="data")]
         result = await engine.ingest_classified(events)
 
         assert len(result.applied_events) == 0
@@ -552,3 +552,15 @@ class TestRebuildFromLog:
         assert q_node2 is not None, "Question node must exist after second rebuild"
         assert q_node2.status == NodeStatus.RESOLVED
         assert engine.graph.edge_count() == 1, "RESOLVES edge must survive rebuild"
+
+
+class TestRequiredContent:
+    async def test_drops_events_missing_required_content(self):
+        engine = _engine(vector_index=None)
+        events = [
+            ClassifiedEvent(event_type=EventType.NEW_PROPOSITION, text=""),
+            ClassifiedEvent(event_type=EventType.NEW_PROPOSITION, text="Real position"),
+        ]
+        result = await engine.ingest_classified(events)
+        assert [e.event_type for e in result.applied_events] == [EventType.NEW_PROPOSITION]
+        assert result.dropped_events[0].reason == "missing required field(s): text"

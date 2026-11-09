@@ -1,6 +1,9 @@
 {
   "name": "cairn-marketplace",
-  "owner": { "name": "Shawn Cady" },
+  "description": "Cairn: reasoning memory for Claude Code.",
+  "owner": {
+    "name": "Shawn Cady"
+  },
   "plugins": [
     {
       "name": "cairn",

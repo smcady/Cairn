@@ -19,14 +19,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Load project .env.local from cwd (hooks run with cwd = project root)
-_env_local = Path.cwd() / ".env.local"
+_project_dir = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
+_env_local = _project_dir / ".env.local"
 if _env_local.exists():
     load_dotenv(_env_local, override=True)
 
-# Ensure CAIRN_DB has a sensible default (relative to project root)
 if not os.environ.get("CAIRN_DB"):
-    os.environ["CAIRN_DB"] = "cairn.db"
+    os.environ["CAIRN_DB"] = str(_project_dir / "cairn.db")
 
 
 DB_PATH = os.environ.get("CAIRN_DB", "cairn.db")
@@ -79,7 +78,12 @@ def main() -> None:
         sys.exit(0)
 
     if summary:
-        print(json.dumps({"additionalContext": summary}))
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": summary,
+            }
+        }))
 
 
 if __name__ == "__main__":

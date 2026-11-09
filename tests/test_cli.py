@@ -99,7 +99,7 @@ class TestConfigureHooks:
         orient_cmd = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
         assert str(venv_python) in orient_cmd
         assert "hook_orient.py" in orient_cmd
-        assert settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"] == 10000
+        assert settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"] == 10
 
     def test_preserves_existing_settings(self, tmp_path):
         project = tmp_path / "project"

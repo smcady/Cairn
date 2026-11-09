@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# Wrapper that launches the Cairn MCP server using the plugin venv.
-# CAIRN_VENV is set by bootstrap.sh via CLAUDE_ENV_FILE on SessionStart.
+# Launches the Cairn MCP server from the plugin venv, installing it first if needed.
 set -euo pipefail
 
-VENV="${CAIRN_VENV:?Cairn not bootstrapped. Restart your Claude Code session.}"
-
-if [ ! -x "${VENV}/bin/python" ]; then
-    echo "Cairn venv missing at ${VENV}. Restart your Claude Code session." >&2
-    exit 1
-fi
-
+VENV="${CLAUDE_PLUGIN_DATA:?}/.venv"
+bash "${CLAUDE_PLUGIN_ROOT:?}/scripts/bootstrap.sh"
 exec "${VENV}/bin/python" -m cairn.mcp_server "$@"

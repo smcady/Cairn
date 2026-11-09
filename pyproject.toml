@@ -7,15 +7,17 @@ name = "cairn-memory"
 version = "0.1.0"
 description = "Cairn — a persistent reasoning graph that keeps humans and agents oriented across sessions"
 requires-python = ">=3.12"
+# Upper bounds track the versions verified in the dev venv. mcp 2.x renamed FastMCP and
+# anthropic 1.x+ is untested; a fresh plugin install pulled both and broke the MCP server.
 dependencies = [
-    "anthropic>=0.40",
+    "anthropic>=0.84,<1",
     "numpy>=1.24,<3",
-    "mcp[cli]>=1.0",
+    "mcp[cli]>=1.26,<2",
     "networkx>=3.0,<4",
     "pydantic>=2.0,<3",
-    "python-dotenv>=1.0",
-    "fastembed>=0.4",
-    "pyyaml>=6.0",
+    "python-dotenv>=1.0,<2",
+    "fastembed>=0.7,<0.8",
+    "pyyaml>=6.0,<7",
 ]
 
 [project.optional-dependencies]

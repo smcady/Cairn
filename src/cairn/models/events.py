@@ -404,3 +404,24 @@ class EventLog:
 
     def close(self) -> None:
         self._conn.close()
+
+
+# Content an event is meaningless without; checked before resolution so empty nodes never enter the log.
+REQUIRED_CONTENT_FIELDS: dict[EventType, tuple[str, ...]] = {
+    EventType.NEW_PROPOSITION: ("text",),
+    EventType.SUPPORT: ("target_node_description", "evidence_text"),
+    EventType.CONTRADICTION: ("target_node_description", "objection_text"),
+    EventType.REFINEMENT: ("target_node_description", "new_text"),
+    EventType.NEW_QUESTION: ("text",),
+    EventType.QUESTION_RESOLVED: ("question_node_description", "resolution_text"),
+    EventType.CONNECTION: ("source_node_description", "target_node_description"),
+    EventType.TENSION_IDENTIFIED: ("description",),
+    EventType.TERRITORY_IDENTIFIED: ("text",),
+    EventType.REFRAME: ("text",),
+    EventType.SYNTHESIS: ("text",),
+    EventType.ABANDONMENT: ("target_node_description",),
+}
+
+
+def missing_content_fields(event: ClassifiedEvent) -> list[str]:
+    return [f for f in REQUIRED_CONTENT_FIELDS.get(event.event_type, ()) if not str(getattr(event, f, "")).strip()]

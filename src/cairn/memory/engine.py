@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from anthropic import AsyncAnthropic
 
-from cairn.models.events import Event, EventLog, EventType, validate_event_payload
+from cairn.models.events import Event, EventLog, EventType, missing_content_fields, validate_event_payload
 from cairn.models.graph_types import GraphNode, IdeaGraph, NodeType
 from cairn.pipeline.classifier import ClassifiedResult, classify_exchange
 from cairn.pipeline.mutator import apply_event, replay_events
@@ -110,6 +110,13 @@ class MemoryEngine:
         Shared by ingest() and ingest_classified(). Modifies result in-place.
         """
         for ce in classified_events:
+            missing = missing_content_fields(ce)
+            if missing:
+                result.dropped_events.append(
+                    DroppedEvent(event_type=ce.event_type.value, reason=f"missing required field(s): {', '.join(missing)}")
+                )
+                continue
+
             if self.vector_index is not None:
                 resolved, drop_info = await resolve_classified_event(
                     ce, self.graph, self.vector_index, self.resolution_threshold

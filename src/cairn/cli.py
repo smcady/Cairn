@@ -91,7 +91,7 @@ def _configure_hooks(project_dir: Path, venv_python: Path, cairn_root: Path, db_
     }
     orient_hook = {
         "matcher": "",
-        "hooks": [{"type": "command", "command": orient_command, "timeout": 10000}],
+        "hooks": [{"type": "command", "command": orient_command, "timeout": 10}],
     }
 
     # Replace existing cairn hooks or add new ones

@@ -12,7 +12,8 @@ from dotenv import load_dotenv
 # then fall back to the project root (two levels up from this file).
 # This ensures API keys load regardless of how the server is launched.
 _project_root = Path(__file__).resolve().parent.parent.parent
-_env_local = Path.cwd() / ".env.local"
+_project_dir = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
+_env_local = _project_dir / ".env.local"
 if not _env_local.exists():
     _env_local = _project_root / ".env.local"
 load_dotenv(_env_local, override=True)
@@ -25,7 +26,7 @@ from cairn.pipeline.mutator import apply_event
 from cairn.pipeline.renderer import ViewType, render_structured_summary
 from cairn.utils.vector_index import VectorIndex
 
-DB_PATH = os.environ.get("CAIRN_DB", "cairn.db")
+DB_PATH = os.environ.get("CAIRN_DB") or str(_project_dir / "cairn.db")
 
 mcp = FastMCP(
     "cairn",
@@ -221,40 +222,26 @@ async def debug(content: str, source: str = "debug") -> str:
     return json.dumps(output, indent=2)
 
 
-@mcp.tool(name="cairn_classify")
-async def classify(events: list[dict], source: str = "claude-code-session") -> str:
-    """Submit pre-classified cognitive events directly to the reasoning graph.
+_AGENT_CLASSIFY_GUIDE = (Path(__file__).parent / "prompts" / "agent_classify.txt").read_text()
 
-    Call this after each conversation turn to record durable cognitive events.
-    The main Claude session classifies events itself — this tool runs only the
-    resolver (vector search) and mutator (graph update), with no separate LLM call.
 
-    Valid event_types: NEW_PROPOSITION, SUPPORT, CONTRADICTION, REFINEMENT,
-    NEW_QUESTION, QUESTION_RESOLVED, CONNECTION, TENSION_IDENTIFIED,
-    TERRITORY_IDENTIFIED, REFRAME, SYNTHESIS, ABANDONMENT.
-
-    Describe target nodes in plain text (not IDs). The resolver maps descriptions
-    to graph nodes via vector search. Pass an empty list if no durable events occurred.
-
-    events: list of classified event dicts matching the ClassifiedEvent schema
-    source: label for the source (default 'claude-code-session')
-    """
+@mcp.tool(name="cairn_classify", description=_AGENT_CLASSIFY_GUIDE)
+async def classify(events: list[ClassifiedEvent], source: str = "claude-code-session") -> str:
     engine = _get_engine()
-    classified = []
-    validation_errors = []
-    for i, evt in enumerate(events):
-        try:
-            classified.append(ClassifiedEvent.model_validate(evt))
-        except Exception as e:
-            validation_errors.append(f"Event {i}: {e}")
-
-    result = await engine.ingest_classified(classified, source=source)
+    result = await engine.ingest_classified(events, source=source)
     engine.save_graph_cache()
 
     summary = {
-        "applied": len(result.applied_events),
-        "dropped": len(result.dropped_events),
-        "validation_errors": validation_errors,
+        "applied": [e.event_type.value for e in result.applied_events],
+        "dropped": [
+            {
+                "event_type": d.event_type,
+                "reason": d.reason,
+                **({"unresolved_description": d.unresolved_description} if d.unresolved_description else {}),
+                **({"best_score": round(d.resolution_score, 3)} if d.resolution_score is not None else {}),
+            }
+            for d in result.dropped_events
+        ],
     }
     return json.dumps(summary, indent=2)
 

@@ -70,7 +70,7 @@ See [.mcp.json.example](.mcp.json.example) for the MCP server template. Hooks go
       "command": "CAIRN_DB=\"/path/to/db\" /path/to/cairn/.venv/bin/python /path/to/cairn/scripts/hook_ingest.py"}]}],
     "UserPromptSubmit": [{"matcher": "", "hooks": [{"type": "command",
       "command": "CAIRN_DB=\"/path/to/db\" /path/to/cairn/.venv/bin/python /path/to/cairn/scripts/hook_orient.py",
-      "timeout": 10000}]}]
+      "timeout": 10}]}]
   }
 }
 ```
