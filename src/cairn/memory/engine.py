@@ -67,6 +67,8 @@ class MemoryEngine:
     ) -> MemoryEngine:
         """Load engine using graph cache + delta events (fast) with full rebuild fallback."""
         cached = event_log.load_graph_cache()
+        if cached and cached[0].get("schema_version") != IdeaGraph.SCHEMA_VERSION:
+            cached = None
         if cached:
             graph_dict, last_event_id = cached
             graph = IdeaGraph.from_dict(graph_dict)

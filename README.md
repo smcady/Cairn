@@ -173,7 +173,7 @@ Content
 Event Log (immutable)  +  Reasoning Graph (derived)
 ```
 
-The event log is the truth -- append-only, ordered, every typed cognitive event. The reasoning graph is a view derived from it -- nodes are ideas, edges are typed relationships, every node carries a status computed from the full event chain. Add a contradiction and the original proposal is marked superseded. The AI reads the graph, not the history.
+The event log is the truth -- append-only, ordered, every typed cognitive event. The reasoning graph is a view derived from it -- nodes are ideas, edges are typed relationships, every node carries a status computed from the full event chain. A contradiction lowers a proposal's confidence and marks it contested until the objection is answered (rebutted, or the proposal is refined); a synthesis can supersede the positions it combines. Orientation separates settled positions from ones merely proposed, and surfaces rejected ideas with what replaced them. The AI reads the graph, not the history.
 
 ---
 

@@ -313,16 +313,21 @@ class TestOrientView:
         for line in result.splitlines():
             assert len(line) <= 135, f"Line too long: {line!r}"
 
-    def test_orient_skips_parked_propositions(self):
+    def test_orient_shows_parked_propositions_as_rejected_with_reason(self):
         graph = IdeaGraph()
         active = GraphNode(id="a1", type=NodeType.PROPOSITION, text="Active proposition", status=NodeStatus.ACTIVE)
-        parked = GraphNode(id="p1", type=NodeType.PROPOSITION, text="Parked proposition", status=NodeStatus.PARKED)
+        parked = GraphNode(
+            id="p1", type=NodeType.PROPOSITION, text="Parked proposition",
+            status=NodeStatus.PARKED, status_reason="too expensive to operate",
+        )
         graph.add_node(active)
         graph.add_node(parked)
 
         result = render_structured_summary(graph, ViewType.ORIENT, focus_node_ids=["a1", "p1"], topic="test")
-        assert "Active proposition" in result
-        assert "Parked proposition" not in result
+        assert "REJECTED / SUPERSEDED" in result
+        rejected_section = result.split("REJECTED / SUPERSEDED")[1]
+        assert "Parked proposition" in rejected_section
+        assert "too expensive to operate" in rejected_section
 
     def test_orient_contested_when_challenger_outside_focus(self):
         """A node with a CONTRADICTS edge should show as contested even if the

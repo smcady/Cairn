@@ -35,7 +35,6 @@ DB_PATH = os.environ.get("CAIRN_DB", "cairn.db")
 async def orient(prompt: str) -> str | None:
     from cairn.memory.engine import MemoryEngine
     from cairn.models.events import EventLog
-    from cairn.models.graph_types import NodeStatus
     from cairn.pipeline.renderer import ViewType, render_structured_summary
     from cairn.utils.vector_index import VectorIndex
 
@@ -47,11 +46,10 @@ async def orient(prompt: str) -> str | None:
         return None
 
     results = await engine.search_nodes(prompt, k=5)
-    active = [(n, s) for n, s in results if n.status == NodeStatus.ACTIVE]
-    if not active:
+    if not results:
         return None
 
-    focus_ids = [n.id for n, _ in active]
+    focus_ids = [n.id for n, _ in results]
     summary = render_structured_summary(
         engine.graph,
         ViewType.ORIENT,

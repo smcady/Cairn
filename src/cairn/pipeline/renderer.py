@@ -10,6 +10,8 @@ from anthropic import AsyncAnthropic
 
 from cairn.models.graph_types import (
     EdgeType,
+    GraphEdge,
+    GraphNode,
     IdeaGraph,
     NodeStatus,
     NodeType,
@@ -25,6 +27,78 @@ class ViewType(str, Enum):
     COVERAGE_REPORT = "coverage_report"
     DECISION_LOG = "decision_log"
     ORIENT = "orient"
+
+
+SETTLED_CONFIDENCE = 0.7
+
+
+def _objection_is_live(graph: IdeaGraph, challenger_id: str, target_id: str, edge: GraphEdge) -> bool:
+    """An objection stops counting once it is inactive, rebutted, or the target was refined after it."""
+    challenger = graph.get_node(challenger_id)
+    target = graph.get_node(target_id)
+    if challenger is None or target is None:
+        return False
+    if challenger.status != NodeStatus.ACTIVE or target.status != NodeStatus.ACTIVE:
+        return False
+    if target.last_refined_at and target.last_refined_at > edge.timestamp:
+        return False
+    for u, _v, e in graph.get_edges_for_node(challenger_id, "in"):
+        if e.type == EdgeType.CONTRADICTS:
+            rebuttal = graph.get_node(u)
+            if rebuttal is not None and rebuttal.status == NodeStatus.ACTIVE:
+                return False
+    return True
+
+
+def _live_objections(graph: IdeaGraph, node_id: str) -> list[GraphNode]:
+    out = []
+    for u, v, e in graph.get_edges_for_node(node_id, "in"):
+        if e.type == EdgeType.CONTRADICTS and _objection_is_live(graph, u, v, e):
+            node = graph.get_node(u)
+            if node is not None:
+                out.append(node)
+    return out
+
+
+def _is_contested(graph: IdeaGraph, node_id: str) -> bool:
+    """Contested when an unanswered contradiction touches the node on either side."""
+    for u, v, e in graph.get_edges_for_node(node_id, "both"):
+        if e.type == EdgeType.CONTRADICTS and _objection_is_live(graph, u, v, e):
+            return True
+    return False
+
+
+def _resolves_a_question(graph: IdeaGraph, node_id: str) -> bool:
+    return any(e.type == EdgeType.RESOLVES for _u, _v, e in graph.get_edges_for_node(node_id, "out"))
+
+
+def _is_settled(graph: IdeaGraph, node: GraphNode) -> bool:
+    """Settled requires positive evidence of commitment, not just the absence of objections."""
+    if node.status != NodeStatus.ACTIVE or node.type not in (NodeType.PROPOSITION, NodeType.SYNTHESIS):
+        return False
+    if _is_contested(graph, node.id):
+        return False
+    return (
+        node.type == NodeType.SYNTHESIS
+        or _resolves_a_question(graph, node.id)
+        or node.confidence >= SETTLED_CONFIDENCE
+    )
+
+
+def _superseded_by(graph: IdeaGraph, node_id: str) -> GraphNode | None:
+    for u, _v, e in graph.get_edges_for_node(node_id, "in"):
+        if e.type in (EdgeType.SYNTHESIZES, EdgeType.REFRAMES):
+            node = graph.get_node(u)
+            if node is not None and node.status == NodeStatus.ACTIVE:
+                return node
+    return None
+
+
+def _resolution_of(graph: IdeaGraph, question_id: str) -> GraphNode | None:
+    for u, _v, e in graph.get_edges_for_node(question_id, "in"):
+        if e.type == EdgeType.RESOLVES:
+            return graph.get_node(u)
+    return None
 
 
 def _build_current_state_summary(graph: IdeaGraph, workspace_id: str | None = None) -> str:
@@ -192,13 +266,9 @@ def _build_disagreement_map(graph: IdeaGraph) -> str:
     all_nodes = graph.get_all_nodes()
     contested = {}
     for node in all_nodes:
-        for u, _v, edge in graph.get_edges_for_node(node.id, "in"):
-            if edge.type == EdgeType.CONTRADICTS:
-                if node.id not in contested:
-                    contested[node.id] = {"node": node, "objections": []}
-                obj = graph.get_node(u)
-                if obj:
-                    contested[node.id]["objections"].append(obj)
+        objections = _live_objections(graph, node.id)
+        if objections:
+            contested[node.id] = {"node": node, "objections": objections}
 
     if contested:
         for nid, data in contested.items():
@@ -298,29 +368,23 @@ def _build_orient_summary(graph: IdeaGraph, focus_node_ids: list[str], topic: st
 
     focus_id_set = set(focus_node_ids)
 
-    # Identify contested nodes: propositions with CONTRADICTS edges (even if the
-    # challenger is outside the focus set), and TENSION nodes (inherently contested).
-    contested_ids: set[str] = set()
+    # Propositions named in an active tension are contested regardless of objections.
+    tension_members: set[str] = set()
     for nid in focus_node_ids:
         node = graph.get_node(nid)
-        if node is None:
-            continue
-        if node.type == NodeType.TENSION and node.status == NodeStatus.ACTIVE:
-            contested_ids.add(nid)
-            # Also mark propositions this tension sits between
+        if node is not None and node.type == NodeType.TENSION and node.status == NodeStatus.ACTIVE:
             for _u, v, e in graph.get_edges_for_node(nid, "out"):
                 if e.type == EdgeType.BETWEEN and v in focus_id_set:
-                    contested_ids.add(v)
-        for u, v, e in graph.get_edges_for_node(nid, "both"):
-            if e.type == EdgeType.CONTRADICTS:
-                # Mark as contested even if the challenger isn't in the focus set
-                contested_ids.add(nid)
+                    tension_members.add(v)
 
     settled: list[GraphNode] = []
     contested: list[GraphNode] = []
+    proposed: list[GraphNode] = []
     open_qs: list[GraphNode] = []
     resolved_qs: list[GraphNode] = []
+    rejected: list[GraphNode] = []
 
+    positions = (NodeType.PROPOSITION, NodeType.SYNTHESIS)
     for nid in focus_node_ids:
         node = graph.get_node(nid)
         if node is None:
@@ -328,19 +392,30 @@ def _build_orient_summary(graph: IdeaGraph, focus_node_ids: list[str], topic: st
         if node.type == NodeType.QUESTION:
             if node.status == NodeStatus.ACTIVE:
                 open_qs.append(node)
-            else:
+            elif node.status == NodeStatus.RESOLVED:
                 resolved_qs.append(node)
+            else:
+                rejected.append(node)
         elif node.type == NodeType.TENSION:
             if node.status == NodeStatus.ACTIVE:
                 contested.append(node)
-        elif node.type == NodeType.PROPOSITION and node.status == NodeStatus.ACTIVE:
-            if nid in contested_ids:
+        elif node.type in positions or node.type == NodeType.FRAME:
+            if node.status in (NodeStatus.SUPERSEDED, NodeStatus.PARKED):
+                rejected.append(node)
+            elif node.type == NodeType.FRAME:
+                continue
+            elif nid in tension_members or _is_contested(graph, nid):
                 contested.append(node)
-            else:
+            elif _is_settled(graph, node):
                 settled.append(node)
+            else:
+                proposed.append(node)
 
     def _trunc(text: str, max_len: int = 120) -> str:
         return text if len(text) <= max_len else text[:max_len] + "…"
+
+    if not (settled or contested or proposed or open_qs or resolved_qs or rejected):
+        return "No relevant context found in reasoning graph."
 
     n = sum(1 for nid in focus_node_ids if graph.get_node(nid) is not None)
     topic_label = f'"{topic}"' if topic else "topic"
@@ -363,19 +438,36 @@ def _build_orient_summary(graph: IdeaGraph, focus_node_ids: list[str], topic: st
         lines.append("\nCONTESTED")
         for node in contested:
             lines.append(f"• {_trunc(node.text)}")
+            for obj in _live_objections(graph, node.id)[:2]:
+                lines.append(f"    challenged by: {_trunc(obj.text, 100)}")
 
     if open_qs:
         lines.append("\nOPEN QUESTIONS")
         for node in open_qs:
             lines.append(f"• ? {_trunc(node.text)}")
 
+    if proposed:
+        lines.append("\nPROPOSED (raised but not confirmed; not a decision)")
+        for node in proposed:
+            lines.append(f"• {_trunc(node.text)}")
+
     if resolved_qs:
         lines.append("\nRECENTLY RESOLVED")
         for node in resolved_qs:
             lines.append(f"• {_trunc(node.text)} (resolved)")
+            answer = _resolution_of(graph, node.id)
+            if answer is not None:
+                lines.append(f"    answer: {_trunc(answer.text, 100)}")
 
-    if not (settled or contested or open_qs or resolved_qs):
-        return "No relevant context found in reasoning graph."
+    if rejected:
+        lines.append("\nREJECTED / SUPERSEDED (do not re-propose without new information)")
+        for node in rejected:
+            lines.append(f"• {_trunc(node.text)} ({node.status.value})")
+            replacement = _superseded_by(graph, node.id)
+            if replacement is not None:
+                lines.append(f"    replaced by: {_trunc(replacement.text, 100)}")
+            elif node.status_reason:
+                lines.append(f"    reason: {_trunc(node.status_reason, 100)}")
 
     return "\n".join(lines)
 

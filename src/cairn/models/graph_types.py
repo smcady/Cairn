@@ -59,6 +59,8 @@ class GraphNode(BaseModel):
     depth_of_exploration: int = 0
     version_history: list[str] = Field(default_factory=list)
     workspace_id: str = ""
+    last_refined_at: str = ""
+    status_reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return self.model_dump()
@@ -82,6 +84,9 @@ class GraphEdge(BaseModel):
 
 class IdeaGraph:
     """Wrapper around NetworkX MultiDiGraph providing typed operations."""
+
+    # Bump when node/edge fields or mutation rules change so stale caches are rebuilt.
+    SCHEMA_VERSION = 2
 
     def __init__(self) -> None:
         self._graph = nx.MultiDiGraph()
@@ -191,7 +196,7 @@ class IdeaGraph:
         edges = []
         for u, v, key, data in self._graph.edges(data=True, keys=True):
             edges.append({"source": u, "target": v, "key": key, **data})
-        return {"nodes": nodes, "edges": edges}
+        return {"schema_version": self.SCHEMA_VERSION, "nodes": nodes, "edges": edges}
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> IdeaGraph:

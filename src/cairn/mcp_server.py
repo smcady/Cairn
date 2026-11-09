@@ -21,7 +21,6 @@ from mcp.server.fastmcp import FastMCP
 
 from cairn.memory.engine import MemoryEngine
 from cairn.models.events import ClassifiedEvent, EventLog, EventType
-from cairn.models.graph_types import NodeStatus
 from cairn.pipeline.mutator import apply_event
 from cairn.pipeline.renderer import ViewType, render_structured_summary
 from cairn.utils.vector_index import VectorIndex
@@ -306,10 +305,7 @@ async def orient(topic: str, k: int = 10) -> str:
     search_results = await engine.search_nodes(topic, k=k)
     if not search_results:
         return "No relevant context found in reasoning graph."
-    focus_nodes = [n for n, _score in search_results if n.status == NodeStatus.ACTIVE]
-    if not focus_nodes:
-        return "No relevant context found in reasoning graph."
-    focus_node_ids = [n.id for n in focus_nodes]
+    focus_node_ids = [n.id for n, _score in search_results]
     return render_structured_summary(engine.graph, ViewType.ORIENT, focus_node_ids=focus_node_ids, topic=topic)
 
 

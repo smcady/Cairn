@@ -206,6 +206,7 @@ def _handle_refinement(graph: IdeaGraph, event: Event, workspace_id: str = "") -
         text=payload.new_text,
         version_history=version_history,
         depth_of_exploration=target.depth_of_exploration + 1,
+        last_refined_at=event.timestamp,
     )
     result.modified_node_ids.append(payload.target_node_id)
 
@@ -405,7 +406,7 @@ def _handle_abandonment(graph: IdeaGraph, event: Event, workspace_id: str = "") 
     if target is None:
         return result
 
-    graph.update_node(payload.target_node_id, status=NodeStatus.PARKED)
+    graph.update_node(payload.target_node_id, status=NodeStatus.PARKED, status_reason=payload.reason)
     result.modified_node_ids.append(payload.target_node_id)
 
     return result
