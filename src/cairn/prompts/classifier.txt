@@ -38,6 +38,9 @@ IMPORTANT RULES:
 IMPLICIT CONTRADICTIONS:
 When new evidence or data undermines an existing proposition, emit a CONTRADICTION even if the speaker frames it as support for an alternative rather than an attack on the original. Example: if someone proposes microservices to fix deployments, and someone else shows data that 80% of deployments only touch one module (suggesting the problem is CI, not architecture), that data CONTRADICTS the microservices proposition even though the speaker framed it as support for "fix CI instead." The test: does this evidence, if true, weaken the case for the existing proposition? If yes, it's a CONTRADICTION of that proposition AND potentially a SUPPORT or NEW_PROPOSITION for the alternative.
 
+DECISIONS:
+Emit DECISION when someone commits to a position ("let's go with X", "decided", approving a proposal). Point target_node_description at the existing proposal when there is one; otherwise put the decided position in text. List alternatives it rules out in rejected_node_descriptions. Recommending or leaning toward something is not a decision. If the decision answers an open question, set question_node_description instead of emitting a separate QUESTION_RESOLVED.
+
 IMPLICIT RESOLUTIONS:
 When a conversation reaches clear consensus or a decision is made, emit QUESTION_RESOLVED even if nobody explicitly says "to answer the earlier question." Look for signals like: "let's go with X," "decided: X," "that settles it," or a synthesis that clearly answers an open question. If a question was raised earlier and the conversation has moved past it with a clear answer, resolve it.
 
@@ -54,6 +57,7 @@ Event types and their payload fields (* = node description, not an ID):
 - REFRAME: {text, affected_node_descriptions*[], source}
 - SYNTHESIS: {text, constituent_node_descriptions*[], source, supersedes_constituents}
 - ABANDONMENT: {target_node_description*, reason}
+- DECISION: {target_node_description* (existing proposal) OR text (new position), question_node_description*, rejected_node_descriptions*[], rationale, source}
 
 SYNTHESIS supersedes_constituents field:
   Boolean, defaults to true. Controls whether constituent nodes are marked as superseded.

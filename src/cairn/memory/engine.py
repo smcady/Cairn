@@ -57,6 +57,8 @@ class MemoryEngine:
         self.classifier_model = classifier_model
         self.resolution_threshold = resolution_threshold
         self.metrics = SessionMetrics()
+        # ID of the newest event reflected in self.graph; the cache and sync() key off this.
+        self.last_event_id = 0
 
     @classmethod
     def from_cache(
@@ -73,14 +75,15 @@ class MemoryEngine:
             graph_dict, last_event_id = cached
             graph = IdeaGraph.from_dict(graph_dict)
             new_events = event_log.get_since(last_event_id)
-            if new_events:
-                replay_events(graph, new_events)
+            for event in new_events:
+                apply_event(graph, event, workspace_id=event.workspace_id)
         else:
             graph = IdeaGraph()
             engine = cls(event_log=event_log, graph=graph, vector_index=vector_index, **kwargs)
             engine.rebuild_from_log()
             return engine
         engine = cls(event_log=event_log, graph=graph, vector_index=vector_index, **kwargs)
+        engine.last_event_id = new_events[-1].id if new_events else last_event_id
         all_events = event_log.get_recent(1)
         if all_events:
             engine.turn_number = all_events[0].turn_number or 0
@@ -88,9 +91,7 @@ class MemoryEngine:
 
     def save_graph_cache(self) -> None:
         """Persist current graph state to SQLite for fast reload."""
-        last = self.event_log.get_recent(1)
-        last_id = last[0].id if last else 0
-        self.event_log.save_graph_cache(self.graph.to_dict(), last_id)
+        self.event_log.save_graph_cache(self.graph.to_dict(), self.last_event_id)
 
     def rebuild_from_log(self) -> None:
         """Replay all stored events to rebuild graph state."""
@@ -98,6 +99,16 @@ class MemoryEngine:
         replay_events(self.graph, events)
         if events:
             self.turn_number = max(e.turn_number or 0 for e in events)
+            self.last_event_id = events[-1].id
+
+    def sync(self) -> int:
+        """Apply events other processes appended since this engine last saw the log."""
+        new_events = self.event_log.get_since(self.last_event_id)
+        for event in new_events:
+            apply_event(self.graph, event, workspace_id=event.workspace_id)
+        if new_events:
+            self.last_event_id = new_events[-1].id
+        return len(new_events)
 
     async def _resolve_and_mutate(
         self,
@@ -156,6 +167,7 @@ class MemoryEngine:
             )
             self.event_log.append(event)
             mutation = apply_event(self.graph, event)
+            self.last_event_id = event.id
             result.applied_events.append(event)
 
             if self.vector_index is not None:
@@ -265,6 +277,7 @@ _NODE_ID_FIELDS: dict[EventType, str] = {
     EventType.TERRITORY_IDENTIFIED: "node_id",
     EventType.REFRAME:              "node_id",
     EventType.SYNTHESIS:            "node_id",
+    EventType.DECISION:             "node_id",
 }
 
 

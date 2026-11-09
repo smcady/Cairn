@@ -61,6 +61,8 @@ class GraphNode(BaseModel):
     workspace_id: str = ""
     last_refined_at: str = ""
     status_reason: str = ""
+    decided_at: str = ""
+    decision_rationale: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return self.model_dump()
@@ -86,7 +88,7 @@ class IdeaGraph:
     """Wrapper around NetworkX MultiDiGraph providing typed operations."""
 
     # Bump when node/edge fields or mutation rules change so stale caches are rebuilt.
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
 
     def __init__(self) -> None:
         self._graph = nx.MultiDiGraph()

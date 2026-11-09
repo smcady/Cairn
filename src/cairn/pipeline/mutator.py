@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from cairn.models.events import (
     AbandonmentPayload,
+    DecisionPayload,
     ConnectionPayload,
     ContradictionPayload,
     Event,
@@ -61,6 +62,7 @@ def apply_event(graph: IdeaGraph, event: Event, workspace_id: str = "") -> Mutat
         EventType.REFRAME: _handle_reframe,
         EventType.SYNTHESIS: _handle_synthesis,
         EventType.ABANDONMENT: _handle_abandonment,
+        EventType.DECISION: _handle_decision,
     }
     handler = handlers[event.event_type]
     return handler(graph, event, workspace_id=workspace_id)
@@ -408,6 +410,51 @@ def _handle_abandonment(graph: IdeaGraph, event: Event, workspace_id: str = "") 
 
     graph.update_node(payload.target_node_id, status=NodeStatus.PARKED, status_reason=payload.reason)
     result.modified_node_ids.append(payload.target_node_id)
+
+    return result
+
+
+def _handle_decision(graph: IdeaGraph, event: Event, workspace_id: str = "") -> MutationResult:
+    result = MutationResult()
+    payload = DecisionPayload.model_validate(event.payload)
+
+    target = graph.get_node(payload.target_node_id) if payload.target_node_id else None
+    if target is not None:
+        decided_id = target.id
+        graph.update_node(decided_id, decided_at=event.timestamp, decision_rationale=payload.rationale)
+        result.modified_node_ids.append(decided_id)
+    elif payload.text.strip():
+        node = GraphNode(
+            id=_stable_id(payload.node_id),
+            type=NodeType.PROPOSITION,
+            text=payload.text,
+            source=payload.source,
+            timestamp=event.timestamp,
+            workspace_id=workspace_id,
+            decided_at=event.timestamp,
+            decision_rationale=payload.rationale,
+        )
+        graph.add_node(node)
+        decided_id = node.id
+        result.created_node_ids.append(decided_id)
+    else:
+        return result
+
+    decided_text = graph.get_node(decided_id).text
+
+    question = graph.get_node(payload.question_node_id) if payload.question_node_id else None
+    if question is not None and question.status == NodeStatus.ACTIVE:
+        graph.update_node(question.id, status=NodeStatus.RESOLVED)
+        result.modified_node_ids.append(question.id)
+        graph.add_edge(decided_id, question.id, GraphEdge(type=EdgeType.RESOLVES, timestamp=event.timestamp))
+        result.created_edges.append((decided_id, question.id, EdgeType.RESOLVES))
+
+    for nid in payload.rejected_node_ids:
+        rejected = graph.get_node(nid)
+        if rejected is None or nid == decided_id or rejected.status != NodeStatus.ACTIVE:
+            continue
+        graph.update_node(nid, status=NodeStatus.PARKED, status_reason=f"rejected in favor of: {decided_text}")
+        result.modified_node_ids.append(nid)
 
     return result
 

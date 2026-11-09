@@ -22,7 +22,6 @@ from mcp.server.fastmcp import FastMCP
 
 from cairn.memory.engine import MemoryEngine
 from cairn.models.events import ClassifiedEvent, EventLog, EventType
-from cairn.pipeline.mutator import apply_event
 from cairn.pipeline.renderer import ViewType, render_structured_summary
 from cairn.utils.vector_index import VectorIndex
 
@@ -52,24 +51,15 @@ sessions, or hedging on positions that have already been resolved. Use it.\
 )
 
 _engine: MemoryEngine | None = None
-_last_event_id: int = 0
 
 
 def _get_engine() -> MemoryEngine:
-    """Get or update the engine, applying only events added since last check."""
-    global _engine, _last_event_id
+    """Get the engine, applying events other processes appended since the last call."""
+    global _engine
     if _engine is None:
-        event_log = EventLog(DB_PATH)
-        vector_index = VectorIndex(DB_PATH)
-        _engine = MemoryEngine.from_cache(event_log=event_log, vector_index=vector_index)
-        last = _engine.event_log.get_recent(1)
-        _last_event_id = last[0].id if last else 0
+        _engine = MemoryEngine.from_cache(event_log=EventLog(DB_PATH), vector_index=VectorIndex(DB_PATH))
     else:
-        new_events = _engine.event_log.get_since(_last_event_id)
-        if new_events:
-            for event in new_events:
-                apply_event(_engine.graph, event, workspace_id=event.workspace_id)
-            _last_event_id = new_events[-1].id
+        _engine.sync()
     return _engine
 
 

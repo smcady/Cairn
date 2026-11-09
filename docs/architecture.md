@@ -27,17 +27,21 @@ Stages:
 
 - **Validate**: events missing their required content (`REQUIRED_CONTENT_FIELDS` in `models/events.py`) are dropped before resolution.
 - **Resolve** (`pipeline/resolver.py`): embeds each `*_node_description` field and searches the VectorIndex. Default threshold: 0.82 cosine similarity. Required refs that fail resolution → event dropped. Optional refs silently omitted.
-- **Mutate** (`pipeline/mutator.py`): deterministic graph operations, one handler per event type (12). No LLM call.
+- **Mutate** (`pipeline/mutator.py`): deterministic graph operations, one handler per event type (13). No LLM call.
 - **Index** (`utils/vector_index.py`): embeds new/updated nodes via pluggable `EmbeddingProvider`. Default: local fastembed (BAAI/bge-small-en-v1.5, 384-dim). With `VOYAGE_API_KEY`: Voyage AI voyage-3-lite (512-dim). Hash-based dedup skips re-embedding unchanged text.
 - **Render** (`pipeline/renderer.py`): `render_structured_summary()` (deterministic) and `render_narrative()` (LLM prose; falls back to structured for graphs ≤ 3 nodes).
 
-**Key invariant**: classification produces descriptions, not node IDs; the resolver owns node resolution.
+**Node references**: classification usually produces plain-text descriptions, and the resolver maps them to nodes by vector search. A reference may instead be a node ID (bare `a1b2c3d4e5f6` or `[a1b2c3d4e5f6] text`), which resolves exactly; orient output shows IDs so the session agent can cite them. The standalone classifier never sees IDs, so it always uses descriptions.
+
+## Decisions
+
+`DECISION` records commitment, separately from confidence. It either marks an existing proposition as decided (`target_node_id`) or creates a new decided proposition (`text`). It can also resolve a question (`question_node_id`) and park the alternatives it rules out (`rejected_node_ids`, with `status_reason` "rejected in favor of: ..."). Decided nodes carry `decided_at` and `decision_rationale`. The decision log lists them first; orient treats them as settled unless an objection is live.
 
 ## Orientation semantics (`renderer.py`)
 
 Orient sorts the nodes a search returns into sections. Callers pass every hit, including inactive ones; the renderer decides.
 
-- **SETTLED**: active proposition or synthesis with no live objection that resolves a question, is a synthesis, or has confidence ≥ 0.7.
+- **SETTLED**: active proposition or synthesis with no live objection that was decided, resolves a question, is a synthesis, or has confidence ≥ 0.7.
 - **CONTESTED**: has a live objection or sits in an active tension. An objection stops being live when the objection node is inactive, is itself contradicted, or the target was refined after it (`last_refined_at`).
 - **PROPOSED**: active and uncontested but without evidence of commitment.
 - **OPEN QUESTIONS / RECENTLY RESOLVED** (with the answer).
@@ -47,7 +51,7 @@ The disagreement map uses the same live-objection rule.
 
 ## Data Model
 
-- **Events** (`models/events.py`): Append-only SQLite event log with WAL mode. All state changes are events with typed payloads validated by Pydantic. Graph is rebuilt from events via `replay_events()`, or loaded from a JSON snapshot in the `graph_cache` table plus newer events (`MemoryEngine.from_cache`). The snapshot carries `IdeaGraph.SCHEMA_VERSION`; a mismatch forces a full rebuild.
+- **Events** (`models/events.py`): Append-only SQLite event log with WAL mode. All state changes are events with typed payloads validated by Pydantic. Graph is rebuilt from events via `replay_events()`, or loaded from a JSON snapshot in the `graph_cache` table plus newer events (`MemoryEngine.from_cache`). The snapshot carries `IdeaGraph.SCHEMA_VERSION` (bump it when node fields or mutation rules change); a mismatch forces a full rebuild. `MemoryEngine.last_event_id` is the newest event reflected in the in-memory graph: the cache is saved against it, and `sync()` applies only events other processes appended after it, so long-lived processes (the MCP server) never re-apply their own writes.
 - **Graph** (`models/graph_types.py`): NetworkX MultiDiGraph wrapped in `IdeaGraph`. 9 node types (PROPOSITION, QUESTION, TENSION, TERRITORY, EVIDENCE, OBJECTION, SYNTHESIS, FRAME, ABSTRACTION), 10 edge types. Nodes carry confidence scores, status lifecycle, depth tracking, and version history.
 - **Embeddings** (`utils/vector_index.py`): `VectorIndex` backed by `node_embeddings` SQLite table (same file as EventLog). Pluggable provider via `EmbeddingProvider` protocol (`utils/embedding_providers.py`). Default: fastembed BAAI/bge-small-en-v1.5 (384-dim, local ONNX). Optional: Voyage AI voyage-3-lite (512-dim, requires `VOYAGE_API_KEY`). Provider auto-detected from env. Switching providers automatically invalidates stale embeddings. In-memory numpy cache for fast cosine similarity.
 

@@ -12,6 +12,7 @@ Optional references that fail resolution are silently omitted from the payload l
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +22,9 @@ from cairn.pipeline.classifier import ClassifiedResult
 from cairn.utils.vector_index import VectorIndex
 
 DEFAULT_THRESHOLD = 0.82
+
+# Agents that see orientation output can cite a node directly: "a1b2c3d4e5f6" or "[a1b2c3d4e5f6] text".
+_NODE_ID_REF = re.compile(r"^\[?([0-9a-f]{12})\]?(?:\s|$)")
 
 
 @dataclass
@@ -61,6 +65,7 @@ _OPTIONAL_LIST: dict[EventType, tuple[str, str]] = {
     EventType.NEW_QUESTION:         ("related_node_descriptions",   "related_node_ids"),
     EventType.TERRITORY_IDENTIFIED: ("adjacent_node_descriptions",  "adjacent_node_ids"),
     EventType.REFRAME:              ("affected_node_descriptions",  "affected_node_ids"),
+    EventType.DECISION:             ("rejected_node_descriptions",  "rejected_node_ids"),
 }
 
 # Non-reference payload fields to copy directly from ClassifiedEvent
@@ -77,6 +82,7 @@ _PLAIN_FIELDS: dict[EventType, list[str]] = {
     EventType.REFRAME:              ["text", "source"],
     EventType.SYNTHESIS:            ["text", "source", "supersedes_constituents"],
     EventType.ABANDONMENT:          ["reason"],
+    EventType.DECISION:             ["text", "source", "rationale"],
 }
 
 
@@ -98,6 +104,11 @@ async def resolve_node_reference(
     """
     if not description.strip():
         return None, None
+    id_match = _NODE_ID_REF.match(description.strip())
+    if id_match:
+        node = graph.get_node(id_match.group(1))
+        if node is not None:
+            return (node.id, 1.0) if node.status == NodeStatus.ACTIVE else (None, 1.0)
     results = await vector_index.search(description, k=3)
     if not results:
         return None, None
@@ -152,6 +163,21 @@ async def resolve_classified_event(
                     resolution_score=best_score,
                 )
             payload[id_field] = resolved_id
+
+    # DECISION: an unresolvable target drops the event unless new text was also given.
+    elif et == EventType.DECISION:
+        target_desc = data.get("target_node_description", "")
+        if target_desc:
+            resolved_id, best_score = await resolve_node_reference(target_desc, graph, vector_index, threshold)
+            if resolved_id is not None:
+                payload["target_node_id"] = resolved_id
+            elif not data.get("text", "").strip():
+                return None, ResolveDropInfo(unresolved_description=target_desc, resolution_score=best_score)
+        question_desc = data.get("question_node_description", "")
+        if question_desc:
+            qid, _ = await resolve_node_reference(question_desc, graph, vector_index, threshold)
+            if qid is not None:
+                payload["question_node_id"] = qid
 
     # 4. Required list refs (TENSION_IDENTIFIED, SYNTHESIS)
     if et in _REQUIRED_LIST:

@@ -11,7 +11,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class EventType(str, Enum):
@@ -27,6 +27,7 @@ class EventType(str, Enum):
     REFRAME = "REFRAME"
     SYNTHESIS = "SYNTHESIS"
     ABANDONMENT = "ABANDONMENT"
+    DECISION = "DECISION"
 
 
 # --- Event Payloads ---
@@ -114,6 +115,23 @@ class AbandonmentPayload(BaseModel):
     reason: str = ""
 
 
+class DecisionPayload(BaseModel):
+    """Commit to an existing proposition (target_node_id) or to a new position (text)."""
+    text: str = ""
+    target_node_id: str = ""
+    question_node_id: str = ""
+    rejected_node_ids: list[str] = Field(default_factory=list)
+    rationale: str = ""
+    source: str = "user"
+    node_id: str = ""  # pre-assigned by engine; used only when no target
+
+    @model_validator(mode="after")
+    def _needs_subject(self) -> "DecisionPayload":
+        if not self.text.strip() and not self.target_node_id:
+            raise ValueError("DECISION needs text or target_node_id")
+        return self
+
+
 PAYLOAD_MAP: dict[EventType, type[BaseModel]] = {
     EventType.NEW_PROPOSITION: NewPropositionPayload,
     EventType.SUPPORT: SupportPayload,
@@ -127,6 +145,7 @@ PAYLOAD_MAP: dict[EventType, type[BaseModel]] = {
     EventType.REFRAME: ReframePayload,
     EventType.SYNTHESIS: SynthesisPayload,
     EventType.ABANDONMENT: AbandonmentPayload,
+    EventType.DECISION: DecisionPayload,
 }
 
 
@@ -193,16 +212,17 @@ class ClassifiedEvent(BaseModel):
     # Text content — required for: NEW_PROPOSITION, NEW_QUESTION, SYNTHESIS, TERRITORY_IDENTIFIED, REFRAME
     text: str = Field(default="", description=(
         "Main text content. Required for NEW_PROPOSITION, NEW_QUESTION, "
-        "SYNTHESIS, TERRITORY_IDENTIFIED, REFRAME."
+        "SYNTHESIS, TERRITORY_IDENTIFIED, REFRAME. For DECISION, the decided position "
+        "when it isn't an existing node."
     ))
 
     source: str = Field(default="user", description="Who introduced this: 'user' or 'system'")
 
     # Target node description — required for: SUPPORT, CONTRADICTION, REFINEMENT, ABANDONMENT, CONNECTION
     target_node_description: str = Field(default="", description=(
-        "Plain-text description of the target node (enough to identify it unambiguously). "
-        "Required for SUPPORT, CONTRADICTION, REFINEMENT, ABANDONMENT. "
-        "Also the target in CONNECTION."
+        "Plain-text description of the target node (enough to identify it unambiguously), "
+        "or its node ID if known. Required for SUPPORT, CONTRADICTION, REFINEMENT, ABANDONMENT. "
+        "Also the target in CONNECTION, and the existing proposition being decided in DECISION."
     ))
 
     # Related nodes — used by: NEW_PROPOSITION, NEW_QUESTION
@@ -220,7 +240,7 @@ class ClassifiedEvent(BaseModel):
     new_text: str = Field(default="", description="Refined version of text. Required for REFINEMENT.")
 
     # QUESTION_RESOLVED
-    question_node_description: str = Field(default="", description="Description of the question being resolved. Required for QUESTION_RESOLVED.")
+    question_node_description: str = Field(default="", description="Description of the question being resolved. Required for QUESTION_RESOLVED; optional for DECISION.")
     resolution_text: str = Field(default="", description="Resolution or answer. Required for QUESTION_RESOLVED.")
 
     # CONNECTION
@@ -243,6 +263,12 @@ class ClassifiedEvent(BaseModel):
 
     # ABANDONMENT
     reason: str = Field(default="", description="Reason for abandonment. Used by ABANDONMENT.")
+
+    # DECISION
+    rejected_node_descriptions: list[str] = Field(default_factory=list, description=(
+        "Alternatives rejected by this DECISION; they are parked with the decision as the reason."
+    ))
+    rationale: str = Field(default="", description="Why the DECISION was made.")
 
     # Evidence strength (SUPPORT and CONTRADICTION only)
     evidence_strength: float = Field(default=0.5, ge=0.0, le=1.0, description=(
@@ -420,8 +446,13 @@ REQUIRED_CONTENT_FIELDS: dict[EventType, tuple[str, ...]] = {
     EventType.REFRAME: ("text",),
     EventType.SYNTHESIS: ("text",),
     EventType.ABANDONMENT: ("target_node_description",),
+    EventType.DECISION: (),
 }
 
 
 def missing_content_fields(event: ClassifiedEvent) -> list[str]:
+    if event.event_type == EventType.DECISION:
+        if not event.text.strip() and not event.target_node_description.strip():
+            return ["text or target_node_description"]
+        return []
     return [f for f in REQUIRED_CONTENT_FIELDS.get(event.event_type, ()) if not str(getattr(event, f, "")).strip()]

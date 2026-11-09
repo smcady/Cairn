@@ -79,7 +79,8 @@ def _is_settled(graph: IdeaGraph, node: GraphNode) -> bool:
     if _is_contested(graph, node.id):
         return False
     return (
-        node.type == NodeType.SYNTHESIS
+        bool(node.decided_at)
+        or node.type == NodeType.SYNTHESIS
         or _resolves_a_question(graph, node.id)
         or node.confidence >= SETTLED_CONFIDENCE
     )
@@ -294,6 +295,19 @@ def _build_decision_log(graph: IdeaGraph) -> str:
     """What's been resolved or parked, and why."""
     lines = ["## Decision Log"]
 
+    decisions = sorted(
+        (n for n in graph.get_all_nodes() if n.decided_at and n.status == NodeStatus.ACTIVE),
+        key=lambda n: n.decided_at,
+        reverse=True,
+    )
+    if decisions:
+        lines.append("\n### Decisions")
+        for d in decisions:
+            flag = " (challenged)" if _is_contested(graph, d.id) else ""
+            lines.append(f"- [{d.id}] {d.text}{flag} (decided {d.decided_at[:10]})")
+            if d.decision_rationale:
+                lines.append(f"  Why: {d.decision_rationale}")
+
     resolved_questions = [n for n in graph.get_all_nodes(NodeType.QUESTION) if n.status == NodeStatus.RESOLVED]
     if resolved_questions:
         lines.append("\n### Resolved Questions")
@@ -411,7 +425,7 @@ def _build_orient_summary(graph: IdeaGraph, focus_node_ids: list[str], topic: st
             else:
                 proposed.append(node)
 
-    def _trunc(text: str, max_len: int = 120) -> str:
+    def _trunc(text: str, max_len: int = 105) -> str:
         return text if len(text) <= max_len else text[:max_len] + "…"
 
     if not (settled or contested or proposed or open_qs or resolved_qs or rejected):
@@ -430,31 +444,33 @@ def _build_orient_summary(graph: IdeaGraph, focus_node_ids: list[str], topic: st
             ]
             if support_edges and node.confidence > 0.5:
                 max_s = max(e.strength for e in support_edges)
-                lines.append(f"• {_trunc(node.text)} (confidence: {node.confidence:.1f}, strongest evidence: {max_s:.1f})")
+                lines.append(f"• [{node.id}] {_trunc(node.text)} (confidence: {node.confidence:.1f}, strongest evidence: {max_s:.1f})")
+            elif node.decided_at:
+                lines.append(f"• [{node.id}] {_trunc(node.text)} (decided {node.decided_at[:10]})")
             else:
-                lines.append(f"• {_trunc(node.text)}")
+                lines.append(f"• [{node.id}] {_trunc(node.text)}")
 
     if contested:
         lines.append("\nCONTESTED")
         for node in contested:
-            lines.append(f"• {_trunc(node.text)}")
+            lines.append(f"• [{node.id}] {_trunc(node.text)}")
             for obj in _live_objections(graph, node.id)[:2]:
                 lines.append(f"    challenged by: {_trunc(obj.text, 100)}")
 
     if open_qs:
         lines.append("\nOPEN QUESTIONS")
         for node in open_qs:
-            lines.append(f"• ? {_trunc(node.text)}")
+            lines.append(f"• ? [{node.id}] {_trunc(node.text)}")
 
     if proposed:
         lines.append("\nPROPOSED (raised but not confirmed; not a decision)")
         for node in proposed:
-            lines.append(f"• {_trunc(node.text)}")
+            lines.append(f"• [{node.id}] {_trunc(node.text)}")
 
     if resolved_qs:
         lines.append("\nRECENTLY RESOLVED")
         for node in resolved_qs:
-            lines.append(f"• {_trunc(node.text)} (resolved)")
+            lines.append(f"• [{node.id}] {_trunc(node.text)} (resolved)")
             answer = _resolution_of(graph, node.id)
             if answer is not None:
                 lines.append(f"    answer: {_trunc(answer.text, 100)}")
@@ -462,7 +478,7 @@ def _build_orient_summary(graph: IdeaGraph, focus_node_ids: list[str], topic: st
     if rejected:
         lines.append("\nREJECTED / SUPERSEDED (do not re-propose without new information)")
         for node in rejected:
-            lines.append(f"• {_trunc(node.text)} ({node.status.value})")
+            lines.append(f"• [{node.id}] {_trunc(node.text)} ({node.status.value})")
             replacement = _superseded_by(graph, node.id)
             if replacement is not None:
                 lines.append(f"    replaced by: {_trunc(replacement.text, 100)}")

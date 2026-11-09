@@ -136,3 +136,53 @@ def test_stale_cache_schema_triggers_rebuild(tmp_path):
     engine = MemoryEngine.from_cache(event_log=log)
     assert engine.graph.get_node("ghost") is None
     assert engine.graph.get_node("real") is not None
+
+
+def _log_with_two_props(tmp_path):
+    from cairn.models.events import Event, EventLog, EventType
+
+    log = EventLog(str(tmp_path / "c.db"))
+    log.append(Event(event_type=EventType.NEW_PROPOSITION, payload={"text": "First", "node_id": "first"}))
+    return log
+
+
+def test_cache_plus_delta_keeps_cached_nodes(tmp_path):
+    from cairn.memory.engine import MemoryEngine
+    from cairn.models.events import Event, EventType
+
+    log = _log_with_two_props(tmp_path)
+    MemoryEngine.from_cache(event_log=log).save_graph_cache()
+    log.append(Event(event_type=EventType.NEW_PROPOSITION, payload={"text": "Second", "node_id": "second"}))
+
+    engine = MemoryEngine.from_cache(event_log=log)
+    assert engine.graph.get_node("first") is not None
+    assert engine.graph.get_node("second") is not None
+
+
+async def test_own_writes_are_not_reapplied_by_sync(tmp_path):
+    from cairn.memory.engine import MemoryEngine
+    from cairn.models.events import ClassifiedEvent, EventType
+
+    log = _log_with_two_props(tmp_path)
+    engine = MemoryEngine.from_cache(event_log=log)
+    engine.graph.update_node("first", confidence=0.5)
+    # Without a vector index only reference-free events apply; use one and check sync is a no-op.
+    await engine.ingest_classified([ClassifiedEvent(event_type=EventType.NEW_PROPOSITION, text="Third")])
+    assert engine.sync() == 0
+
+
+def test_sync_applies_other_writers_and_cache_records_applied_id(tmp_path):
+    from cairn.memory.engine import MemoryEngine
+    from cairn.models.events import Event, EventLog, EventType
+
+    log = _log_with_two_props(tmp_path)
+    engine = MemoryEngine.from_cache(event_log=log)
+    other = EventLog(str(tmp_path / "c.db"))
+    other.append(Event(event_type=EventType.NEW_PROPOSITION, payload={"text": "From SDK", "node_id": "sdk"}))
+
+    # Saving before sync must not claim the other writer's event is in the cache.
+    engine.save_graph_cache()
+    assert MemoryEngine.from_cache(event_log=log).graph.get_node("sdk") is not None
+
+    assert engine.sync() == 1
+    assert engine.graph.get_node("sdk") is not None
