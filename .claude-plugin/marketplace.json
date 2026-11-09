@@ -8,7 +8,7 @@
     {
       "name": "cairn",
       "description": "Reasoning memory for AI agents. Tracks what was decided, contradicted, and left open across sessions.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "source": "."
     }
   ]

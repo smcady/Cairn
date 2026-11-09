@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cairn-memory"
-version = "0.2.0"
+version = "0.3.0"
 description = "Cairn — a persistent reasoning graph that keeps humans and agents oriented across sessions"
 requires-python = ">=3.12"
 # Upper bounds track the versions verified in the dev venv. mcp 2.x renamed FastMCP and
