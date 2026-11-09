@@ -22,12 +22,12 @@ dependencies = [
 
 [project.optional-dependencies]
 voyage = [
-    "voyageai>=0.3.3",
+    "voyageai>=0.3.3,<0.4",
 ]
 dev = [
     "pytest>=7.0",
     "pytest-asyncio>=0.21",
-    "voyageai>=0.3.3",
+    "voyageai>=0.3.3,<0.4",
 ]
 
 [project.scripts]
